@@ -15,6 +15,7 @@
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.Text.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
@@ -70,20 +71,23 @@ static constexpr double kTall = 74;        // height of the taskbar window
 struct Glow; struct Lamp;
 struct Item { FrameworkElement el{nullptr}, icon{nullptr}; CompositeTransform t{nullptr}, it{nullptr}; Transform oldT{nullptr}, oldI{nullptr};
     Windows::Foundation::Point oldIO{}; ImageSource orig{nullptr};
-    FrameworkElement back{nullptr}, multi{nullptr}; Shapes::Rectangle mark{nullptr}; Windows::UI::Composition::Visual mv{nullptr}; RectangleGeometry clip{nullptr}, oldClip{nullptr}; double oldRX = 0, oldRY = 0; };
+    FrameworkElement back{nullptr}, multi{nullptr}; Shapes::Rectangle mark{nullptr}; Windows::UI::Composition::Visual mv{nullptr}; RectangleGeometry clip{nullptr}, oldClip{nullptr}; double oldRX = 0, oldRY = 0;
+    std::vector<std::pair<VisualStateGroup, event_token>> states; Lamp* wait = nullptr; Border dot{nullptr}; CompositeTransform dotAt{nullptr}; std::vector<std::pair<UIElement, Windows::UI::Composition::Visual>> red; };   // wait, dot: the light and the mark of an app that wants to be looked at
 struct Dock {
     FrameworkElement frame{nullptr}, repeater{nullptr};
     Panel host{nullptr};
-    Border apps{nullptr}, tray{nullptr}; Glow* glow = nullptr; Lamp* lamp = nullptr; std::wstring player; double lampAt = -1;   // the light around the dock, and under the playing app
+    Border apps{nullptr}, tray{nullptr}; Glow *glow = nullptr, *tGlow = nullptr; Lamp* lamp = nullptr; Grid under{nullptr}; std::wstring player; double lampAt = -1;   // the light around the dock, and under the playing app
     std::vector<std::pair<UIElement, double>> hidden;   // element, original opacity
     event_token layout{};
     FrameworkElement scroller{nullptr}, border{nullptr};
     std::vector<Item> items;
+    FrameworkElement times{nullptr}, lang{nullptr}, bell{nullptr}; StackPanel mine{nullptr}; TextBlock hour{nullptr}, date{nullptr}; event_token tHour{}; TextBlock theirs{nullptr}; int tries = 0;   // the right corner: our clock in the place of Windows' own
     double amt = 0, goal = 0, mx = 0, aim = 0, left = 0, right = 0; bool ticking = false; int64_t last = 0; event_token tick{};   // growing under the pointer
     Windows::Foundation::IInspectable moved{nullptr}, gone{nullptr};
     VerticalAlignment oldVA{}; Thickness oldM{}; double oldS = 48, oldB = 48;
 };
 struct Music;
+static HANDLE g_read;   // set when the first look at the taskbar is over
 struct State { Music* music = nullptr; std::vector<FrameworkElement> found; std::vector<Dock*> docks; HANDLE stop = nullptr, wait = nullptr;
     HWND tray = nullptr, bridge = nullptr; std::map<std::wstring, Imaging::WriteableBitmap> icons; std::set<std::wstring> asked;
     LinearGradientBrush wash{nullptr}; Animation::Storyboard fade{nullptr}; Windows::UI::Color a{}, b{}; };   // the song's gradient, one brush for all parts
@@ -226,6 +230,42 @@ static void Sharp(Item& i) {
     }
 }
 static void Clear(double dockLeft);
+// ---- an app wants to be looked at (a new message; Claude Code, Codex or agy ringing Terminal's bell): soft light under its icon and a small mark on it, until its window is opened ----
+static constexpr Windows::UI::Color kWaitA{0xFF, 0xCF, 0xE0, 0xFB}, kWaitB{0xFF, 0xA9, 0xC4, 0xEE}; static constexpr double kMark = 8;
+static bool Wants(Dock* d, Item& i) {   // Windows itself tells it through the button's look; nobody has to keep asking
+    if (i.states.empty() && VisualTreeHelper::GetChildrenCount(i.el)) if (auto p = VisualTreeHelper::GetChild(i.el, 0).try_as<FrameworkElement>()) if (auto all = VisualStateManager::GetVisualStateGroups(p)) for (auto const& s : all)
+        i.states.push_back({s, s.CurrentStateChanged([d](auto&&, VisualStateChangedEventArgs const& a) { auto odd = [](VisualState const& x) { return x && wcsstr(x.Name().c_str(), L"RequestingAttention"); }; if (g && (odd(a.OldState()) || odd(a.NewState()))) Kick(d); })});
+    for (auto& s : i.states) if (auto c = s.first.CurrentState(); c && wcsstr(c.Name().c_str(), L"RequestingAttention")) return true; return false;
+}
+static void Mark(Dock* d, Item& i, double at, double size, double top) {   // at: middle of the icon in the bar
+    bool on = Wants(d, i); if (!on && !i.wait) return;
+    if (on) { auto hide = [&](UIElement const& u) { for (auto& x : i.red) if (x.first == u) return; auto v = Hosting::ElementCompositionPreview::GetElementVisual(u); v.Scale({0, 0, 1}); i.red.push_back({u, v}); };   // Windows' own red square, made zero size: its opacity is blinked by Windows in the compositor, and changing Clip there makes Explorer crash. Looked for each time, a second window adds another layer
+        if (auto p = VisualTreeHelper::GetChild(i.el, 0).try_as<Panel>()) for (auto const& c : p.Children()) if (c.try_as<Border>()) hide(c); if (i.mv) i.mv.Scale({0, 0, 1}); }
+    else if (!i.red.empty()) { for (auto& x : i.red) x.second.Scale({1, 1, 1}); i.red.clear(); }
+    if (!i.wait) { i.wait = MakeLamp(); d->under.Children().Append(i.wait->host); i.dot = Border(); i.dot.Width(kMark); i.dot.Height(kMark); i.dot.CornerRadius({kMark / 2, kMark / 2, kMark / 2, kMark / 2}); i.dot.Background(SolidColorBrush(kWaitA)); i.dot.BorderBrush(SolidColorBrush(Windows::UI::Color{0x59, 0x10, 0x16, 0x24})); i.dot.BorderThickness({1, 1, 1, 1});
+        i.dot.IsHitTestVisible(false); i.dot.HorizontalAlignment(HorizontalAlignment::Left); i.dot.VerticalAlignment(VerticalAlignment::Top); i.dotAt = Tf(); i.dot.RenderTransform(i.dotAt); Grid::SetColumnSpan(i.dot, 100); Grid::SetRowSpan(i.dot, 100); if (auto r = Find(d->frame, L"RootGrid").try_as<Panel>()) r.Children().Append(i.dot); }
+    auto v = on ? Visibility::Visible : Visibility::Collapsed; if (i.dot.Visibility() != v) i.dot.Visibility(v);
+    if (on) { i.wait->v.Offset({float(at - d->left) - kLampW / 2, float(d->under.ActualHeight()) - kLampH, 0}); Set(i.dotAt, 1, 1, at + size / 2 - kMark * .62, top - kMark * .3); } Light(i.wait, on, kWaitA, kWaitB);
+}
+// ---- the right corner: time without seconds, short date under it; language and bell are left out. Windows' own texts stay alive unseen and tell us when to write anew ----
+static void Hour(Dock* d) {
+    wchar_t t[40]{}, y[40]{}; GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, t, 40); GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"ddd, d MMM", y, 40, nullptr); if (d->hour.Text() != t) d->hour.Text(t); if (d->date.Text() != y) d->date.Text(y);
+}
+static FrameworkElement Up(DependencyObject q, wchar_t const* name) { for (; q; q = VisualTreeHelper::GetParent(q)) if (auto e = q.try_as<FrameworkElement>(); e && e.Name() == name) return e; return nullptr; }
+static void Corner(Dock* d) {
+    if (!d->mine && d->tries < 40) { d->tries++; auto theirs = Find(d->frame, L"TimeInnerTextBlock").try_as<TextBlock>(); auto box = Up(theirs, L"DateTimeStackPanel"); auto grid = box ? VisualTreeHelper::GetParent(box).try_as<Panel>() : nullptr; if (!grid) return;
+        auto line = [](double size, uint16_t w, Windows::UI::Color c) { TextBlock t; t.FontFamily(FontFamily(L"Segoe UI Variable Text, Segoe UI")); t.FontSize(size); t.FontWeight({w}); t.Foreground(SolidColorBrush(c)); t.HorizontalAlignment(HorizontalAlignment::Right); return t; };
+        d->hour = line(14.5, 600, {0xFF, 0xF4, 0xF6, 0xFA}); d->date = line(11, 400, {0xFF, 0xB9, 0xC6, 0xD8}); d->date.Margin({0, -2, 0, 0}); d->mine = StackPanel(); d->mine.VerticalAlignment(VerticalAlignment::Center); d->mine.Margin({4, 0, 5, 1}); d->mine.Children().Append(d->hour); d->mine.Children().Append(d->date);
+        d->times = box; d->theirs = theirs; Hour(d); grid.Children().Append(d->mine); box.Visibility(Visibility::Collapsed); d->tHour.value = theirs.RegisterPropertyChangedCallback(TextBlock::TextProperty(), [d](auto&&, auto&&) { try { if (g && d->mine) Hour(d); } catch (...) {} });
+        if (auto l = Find(d->frame, L"LanguageInnerTextBlock")) d->lang = Up(l, L"SystemTrayIcon");
+        if (auto c = Up(box, L"NotificationCenterButton")) { std::vector<DependencyObject> todo{c}; auto own = Up(box, L"SystemTrayIcon"); while (!todo.empty()) { auto x = todo.back(); todo.pop_back(); if (auto e = x.try_as<FrameworkElement>(); e && e.Name() == L"SystemTrayIcon") { if (e != own) d->bell = e; continue; } for (int k = VisualTreeHelper::GetChildrenCount(x); k--;) todo.push_back(VisualTreeHelper::GetChild(x, k)); } } }
+    for (auto& e : {d->lang, d->bell, d->times}) if (e && e.Visibility() != Visibility::Collapsed && d->tries < 400) { d->tries++; e.Visibility(Visibility::Collapsed); }   // Windows may show them again; never fight it without end
+}
+static void CornerBack(Dock* d) {
+    d->tries = 1000; try { if (d->theirs) d->theirs.UnregisterPropertyChangedCallback(TextBlock::TextProperty(), d->tHour.value); } catch (...) {}
+    try { if (d->mine) if (auto p = VisualTreeHelper::GetParent(d->mine).try_as<Panel>()) { uint32_t i; if (p.Children().IndexOf(d->mine, i)) p.Children().RemoveAt(i); } } catch (...) {} d->mine = nullptr;
+    for (auto& e : {d->times, d->lang, d->bell}) try { if (e) e.Visibility(Visibility::Visible); } catch (...) {}
+}
 static void Update(Dock* d) {
     if (d->scroller.Height() != kTall) d->scroller.Height(kTall);
     if (d->border.Height() != kTall) d->border.Height(kTall);
@@ -236,7 +276,11 @@ static void Update(Dock* d) {
         if (!e || e.Visibility() != Visibility::Visible) continue;
         double x = e.ActualOffset().x, w = e.ActualWidth();
         if (x < 0 || w < 1 || x >= full) continue;
-        if (get_class_name(e) == L"Taskbar.TaskbarExtensionElement") { tl = x; tr = x + w; }
+        if (get_class_name(e) == L"Taskbar.TaskbarExtensionElement"
+#ifdef MOCHA_TEST
+            || e.Name() == L"TestTray"
+#endif
+            ) { tl = x; tr = x + w; }
         else { l = min(l, x); r = max(r, x + w); apps.push_back(e); }
     }
     std::sort(apps.begin(), apps.end(), [](auto& a, auto& b) { return a.ActualOffset().x < b.ActualOffset().x; });
@@ -246,6 +290,7 @@ static void Update(Dock* d) {
         double far_ = std::abs(mid[k] - d->mx); m[k] = 1 + (far_ < kReach ? (kGrow - 1) * d->amt * (std::cos(far_ / kReach * 3.14159265) + 1) / 2 : 0);
         anchor += kIcon * (m[k] - 1) * std::clamp((d->mx - mid[k] + step / 2) / step, 0., 1.);
     }
+    struct Spot { size_t i; double at, size, top; }; std::vector<Spot> where;
     for (size_t k = 0; k < apps.size(); k++) {
         // The whole button grows, not only its picture: Windows trims whatever leaves the button's box.
         auto& e = apps[k]; auto& i = Track(d, e); double x = e.ActualOffset().x, w = e.ActualWidth(), extra = kIcon * (m[k] - 1), S = kScale * m[k];
@@ -261,9 +306,12 @@ static void Update(Dock* d) {
         if (i.back && i.back.Opacity() != 0) i.back.Opacity(0); if (i.multi && i.multi.Opacity() != 0) i.multi.Opacity(0);
         if (!i.multi) i.multi = Find(e, L"MultiWindowElement"); Dot(i, S, ty);
         if (!d->player.empty() && lampAt < 0 && PlaysIn(e, d->player)) lampAt = at;
+        where.push_back({size_t(&i - d->items.data()), at, size * m[k], kBar - kBar * kScale + foot * kScale + kDrop - size * m[k]});
         nl = min(nl, at - (w * kScale + extra) / 2); nr = max(nr, at + (w * kScale + extra) / 2);
     }
     d->left = nl; d->right = nr;
+    for (auto& w : where) Mark(d, d->items[w.i], w.at, w.size, w.top);
+    Corner(d);
     Place(d->apps, nr > 0 ? nl : 0, nr > 0 ? nr : 0);
     PutLamp(d, lampAt < 0 ? -1 : lampAt - nl);
     if (nr > 0) Clear(nl);
@@ -397,26 +445,7 @@ static fire_and_forget Seek(Music* m, double to) {
     bool ok = false; try { auto tl = s ? s.GetTimelineProperties() : nullptr; if (!tl) co_return; auto at = tl.StartTime() + std::chrono::duration_cast<Windows::Foundation::TimeSpan>(std::chrono::duration<double>(to)); ok = co_await s.TryChangePlaybackPositionAsync(at.count()); } catch (...) {}
     if (!ok && Alive(m) && s == m->s) { m->base = was; m->since = clock::now(); Draw(m); }   // the player refused: show the truth again
 }
-// One dark, quiet colour out of a cover: its strongest hue, always dark enough for white text. Grey covers give none.
-// With 'two': a clearer pair for the see-through taskbar gradient, the second being the cover's next most present hue.
-static Windows::UI::Color Tone(uint8_t const* p, size_t n, Windows::UI::Color* two = nullptr) {
-    double hue[12][4]{}, all = 0;   // per twelfth of the colour wheel: weight, r, g, b
-    for (size_t i = 0; i + 3 < n; i += 4) { double b = p[i] / 255., g = p[i + 1] / 255., r = p[i + 2] / 255., hi = max(r, max(g, b)), lo = min(r, min(g, b)), c = hi - lo; all++; if (c < .08) continue;
-        double h = hi == r ? std::fmod((g - b) / c + 6, 6) : hi == g ? (b - r) / c + 2 : (r - g) / c + 4, w = c * (.35 + hi); auto& k = hue[int(h * 2) % 12]; k[0] += w; k[1] += r * w; k[2] += g * w; k[3] += b * w; }
-    int best = 0; double top = 0; for (int i = 0; i < 12; i++) { double s = hue[i][0] + .5 * (hue[(i + 1) % 12][0] + hue[(i + 11) % 12][0]); if (s > top) { top = s; best = i; } }
-    if (!all || hue[best][0] / all < .012) return {0, 0, 0, 0};
-    auto make = [&](int at, double pale, uint8_t alpha) -> Windows::UI::Color {
-    auto& k = hue[at]; double r = k[1] / k[0], g = k[2] / k[0], b = k[3] / k[0], hi = max(r, max(g, b)), lo = min(r, min(g, b)), c = hi - lo, h = hi == r ? std::fmod((g - b) / c + 6, 6) : hi == g ? (b - r) / c + 2 : (r - g) / c + 4;
-    double deg = h * 60, s = min(c / hi, .62); if (deg > 255 && deg < 348) s *= .35;   // pink and purple: only a hint
-    if (two && deg > 195 && deg <= 255) s *= .6;   // no strong blue in the taskbar
-    s *= pale; double most = two ? .30 : .21;
-    double light = .2126 * r + .7152 * g + .0722 * b, v = two ? .62 : .30; double f = s / (c / hi); auto mix = [&](double x) { return (hi - (hi - x) * f) / hi * v; };
-    r = mix(r); g = mix(g); b = mix(b); light = .2126 * r + .7152 * g + .0722 * b; if (light > most) { double q = most / light; r *= q; g *= q; b *= q; }   // greens and yellows look brighter
-    return {alpha, uint8_t(r * 255), uint8_t(g * 255), uint8_t(b * 255)}; };
-    if (!two) return make(best, 1, 0xB8);
-    int next = -1; double most = .15 * hue[best][0]; for (int i = 0; i < 12; i++) { int gap = std::abs(i - best); gap = min(gap, 12 - gap); if (gap > 1 && hue[i][0] > most) { most = hue[i][0]; next = i; } }
-    *two = next < 0 ? make(best, .45, 0x38) : make(next, 1, 0x48); return make(best, 1, 0x66);
-}
+#include "tone.h"
 static fire_and_forget Cover(Music* m, mc::GlobalSystemMediaTransportControlsSessionMediaProperties p) {   // larger picture, only while the card is open
     auto card = m->card; int turn = ++m->cTurn; auto here = [&] { return Alive(m) && card && m->card == card && turn == m->cTurn; };
     bool pic = false;
@@ -467,7 +496,8 @@ static void PutLamp(Dock* d, double at) {   // at: middle of the icon, from the 
 static void GlowCheck() {   // the glow runs only while music plays and there is something to see
     auto m = g ? g->music : nullptr; if (!m) return; RECT r{}; GetWindowRect(g->tray, &r);
     try { for (auto q : {m->glow, m->cGlow}) Tint(q, m->a, m->b); Run(m->glow, m->running && m->want && m->pill.Visibility() == Visibility::Visible && r.top < Bottom(g->tray) - 10); Run(m->cGlow, m->running && m->card); } catch (...) {}
-    for (auto d : g->docks) try { bool on = m->running && m->s && r.top < Bottom(g->tray) - 10; Tint(d->glow, m->a, m->b); Run(d->glow, on); std::wstring who = on ? std::wstring(m->s.SourceAppUserModelId()) : L""; if (who != d->player) { d->player = who; d->lampAt = -1; Kick(d); } else if (d->lamp && d->lamp->on) Light(d->lamp, true, m->a, m->b); } catch (...) {}
+    { auto put = [](Windows::UI::Color c) { return HANDLE(ULONG_PTR(1) << 32 | ULONG_PTR(c.A) << 24 | c.R << 16 | c.G << 8 | c.B); }; if (m->running) { SetPropW(g->tray, L"MochaA", put(m->a)); SetPropW(g->tray, L"MochaB", put(m->b)); } else { RemovePropW(g->tray, L"MochaA"); RemovePropW(g->tray, L"MochaB"); } }   // for the window previews: the song's colours, only there while it plays
+    for (auto d : g->docks) try { bool on = m->running && m->s && r.top < Bottom(g->tray) - 10; for (auto q : {d->glow, d->tGlow}) { Tint(q, m->a, m->b); Run(q, on); } std::wstring who = on ? std::wstring(m->s.SourceAppUserModelId()) : L""; if (who != d->player) { d->player = who; d->lampAt = -1; Kick(d); } else if (d->lamp && d->lamp->on) Light(d->lamp, true, m->a, m->b); } catch (...) {}
 }
 static void Deaf(Music* m) { for (auto& [s, k] : m->all) try { s.PlaybackInfoChanged(k); } catch (...) {} m->all.clear(); }
 static fire_and_forget Listen(Music* m) {   // every player tells when it starts or stops, not only the one shown
@@ -605,7 +635,13 @@ static void StartMusic(Dock* d) {
 }
 static void StopMusic() {   // the small Music record is kept, so a late event can never touch freed memory
     auto m = g->music; if (!m) return; g->music = nullptr; Drop(m); Deaf(m); try { Run(m->glow, false); Run(m->cGlow, false); } catch (...) {}
+    RemovePropW(g->tray, L"MochaA"); RemovePropW(g->tray, L"MochaB");
     try { if (auto c = m->card) c.Hide(); m->tip.Stop(); m->timer.Stop(); m->beat.Stop(); if (m->mgr) { m->mgr.CurrentSessionChanged(m->tCur); m->mgr.SessionsChanged(m->tList); } m->mgr = nullptr; uint32_t i; if (m->root.Children().IndexOf(m->pill, i)) m->root.Children().RemoveAt(i); } catch (...) {}
+}
+static void Dress(Dock* d) {   // the glass parts with their lights
+    d->glow = MakeGlow(kRadius - 1, true); d->lamp = MakeLamp(); { Grid both; both.Children().Append(d->lamp->host); both.Children().Append(d->glow->host); d->apps.Child().as<Border>().Child(both); d->under = both; }
+    d->tGlow = MakeGlow(kRadius - 1, true); d->tray.Child().as<Border>().Child(d->tGlow->host);
+    d->host.Children().Append(d->apps); d->host.Children().Append(d->tray);
 }
 static void Build(FrameworkElement const& frame) {
     auto bg = Find(frame, L"BackgroundControl"), rep = Find(frame, L"TaskbarFrameRepeater");
@@ -623,8 +659,7 @@ static void Build(FrameworkElement const& frame) {
     Settle(g->tray); Resize(g->bridge);
     for (auto name : {L"BackgroundFill", L"BackgroundStroke"})
         if (auto e = Find(host, name)) { d->hidden.push_back({e, e.Opacity()}); e.Opacity(0); }
-    d->glow = MakeGlow(kRadius - 1, true); d->lamp = MakeLamp(); { Grid both; both.Children().Append(d->lamp->host); both.Children().Append(d->glow->host); d->apps.Child().as<Border>().Child(both); }
-    host.Children().Append(d->apps); host.Children().Append(d->tray);
+    Dress(d);
     g->docks.push_back(d);
     d->layout = rep.LayoutUpdated([d](auto&&, auto&&) { try { Update(d); } catch (...) {} });
     d->moved = box_value(Input::PointerEventHandler([d](auto&&, Input::PointerRoutedEventArgs const& a) { try { auto p = a.GetCurrentPoint(d->repeater); Point(d, p.Position().X, !p.Properties().IsLeftButtonPressed()); } catch (...) {} }));
@@ -634,9 +669,11 @@ static void Build(FrameworkElement const& frame) {
     try { StartMusic(d); } catch (...) {}
 }
 static void Undo(Dock* d) {
-    StopMusic(); try { Run(d->glow, false); if (d->glow->calm) d->glow->calm.Stop(); Light(d->lamp, false, {}, {}); } catch (...) {}
+    StopMusic(); try { for (auto q : {d->glow, d->tGlow}) { Run(q, false); if (q->calm) q->calm.Stop(); } Light(d->lamp, false, {}, {}); } catch (...) {}
+    CornerBack(d);
     try { Rest(d); d->frame.RemoveHandler(UIElement::PointerMovedEvent(), d->moved); d->frame.RemoveHandler(UIElement::PointerExitedEvent(), d->gone); d->frame.RemoveHandler(UIElement::PointerCanceledEvent(), d->gone); } catch (...) {}
     try { d->repeater.LayoutUpdated(d->layout); } catch (...) {}
+    for (auto& i : d->items) try { for (auto& x : i.red) x.second.Scale({1, 1, 1}); for (auto& s : i.states) s.first.CurrentStateChanged(s.second); if (i.wait) Light(i.wait, false, {}, {}); if (i.dot) if (auto p = VisualTreeHelper::GetParent(i.dot).try_as<Panel>()) { uint32_t k; if (p.Children().IndexOf(i.dot, k)) p.Children().RemoveAt(k); } } catch (...) {}
     for (auto& i : d->items) try { if (i.back) i.back.Opacity(1); if (i.multi) i.multi.Opacity(1);
         if (i.clip) i.el.Clip(i.oldClip);
         if (i.mark) { i.mv.Scale({1, 1, 1}); i.mv.Properties().InsertVector3(L"Translation", {0, 0, 0}); i.mark.RadiusX(i.oldRX); i.mark.RadiusY(i.oldRY); }
@@ -682,6 +719,7 @@ static DWORD WINAPI Attach(void* p) {
         // So the dock cannot be swapped or switched on again while the taskbar runs, only after the taskbar has restarted.
         s->AdviseVisualTreeChange(w.get());     // replays the current tree once
         s->UnadviseVisualTreeChange(w.get());   // then stop listening: no ongoing cost
+        if (g_read) SetEvent(g_read);   // only now may the glass listen: this Unadvise would switch its listening off too
         for (auto& f : g->found) OnUi(f, [f] { try { Build(f); } catch (...) {} });
         g->found.clear();
         if (g->docks.empty()) { CloseHandle(g->stop); delete g; g = nullptr; return 1; }
@@ -695,7 +733,7 @@ struct Tap : implements<Tap, IObjectWithSite, non_agile> {
         try {
             site.copy_from(s);
             if (s && !g) {
-                g = new State; g->stop = CreateEventW(nullptr, TRUE, FALSE, MOCHADOCK_STOP_EVENT);
+                g = new State; if (!g_read) g_read = CreateEventW(nullptr, TRUE, FALSE, MOCHADOCK_READ_EVENT); ResetEvent(g_read); g->stop = CreateEventW(nullptr, TRUE, FALSE, MOCHADOCK_STOP_EVENT);
                 auto w = make_self<Watch>(); w->diag = site.as<IXamlDiagnostics>();
                 CloseHandle(CreateThread(nullptr, 0, Attach, w.detach(), 0, nullptr));
             }

@@ -21,6 +21,10 @@ $c = 'HKCU:\Software\Classes'; Add "$c\Drive\DefaultIcon" '' "$i\drive.ico,0"; A
 $own = [ordered]@{ downloads = '{088e3905-0323-4b02-9826-5d99428e115f}'; music = '{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}'; videos = '{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}'; desktop = '{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}'; documents = '{d3162b92-9365-467a-956b-92703aca08af}'; pictures = '{24ad3ad4-a569-4530-98e1-ab02f9417aa8}' }
 foreach ($k in $own.Keys) { Add "$c\CLSID\$($own[$k])\DefaultIcon" '' "$i\$k.ico,0" }
 $shell = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons'; Add $shell '3' "$i\folder.ico,0"; Add $shell '4' "$i\folder open.ico,0"
+# Start: every app in one grid, which the Start look needs
+Add "$cv\Start" AllAppsViewMode 1 DWord
+# clock screen after 5 minutes away
+$desk = 'HKCU:\Control Panel\Desktop'; Add $desk 'SCRNSAVE.EXE' "$Folder\MochaClock.scr"; Add $desk ScreenSaveTimeOut '300'; Add $desk ScreenSaveActive '1'
 if ($ClassicMenu) { Add "$c\CLSID\{86ca1aa0-34aa-4e8a-a50b-29c7cf7b1b6b}\InprocServer32" '' '' }
 # sounds
 $ev = 'HKCU:\AppEvents\Schemes'; Add "$ev\Names\MochaPiano" '' 'Piano lofi'; Add $ev '' 'MochaPiano'

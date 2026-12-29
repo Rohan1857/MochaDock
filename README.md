@@ -17,9 +17,9 @@ Or paste this into PowerShell:
 irm https://raw.githubusercontent.com/Rohan1857/MochaDock/main/install.ps1 | iex
 ```
 
-Only the dock and glass, without the colours, icons, sounds and classic right-click menu: `.\install.ps1 -NoTheme`
+Only the dock and glass, without the colours, icons, sounds, clock screen and classic right-click menu: `.\install.ps1 -NoTheme`
 
-**Remove it:** press `Win+R`, enter `%LOCALAPPDATA%\MochaDock`, double-click **Uninstall.cmd**, then restart the PC. Your old colours, icons, sounds and right-click menu come back.
+**Remove it:** press `Win+R`, enter `%LOCALAPPDATA%\MochaDock`, double-click **Uninstall.cmd**, then restart the PC. Your old colours, icons, sounds, screen saver and right-click menu come back.
 
 ### Read this first
 
@@ -35,6 +35,37 @@ Light in the song's colours flows around the dock, the player and the card while
 
 ![Music player and card](pictures/music-card.png)
 
+### Right corner and waiting light
+A bigger clock with the short date below, and the same flowing light. The language and bell icons are hidden: `Win+Space` still changes the language and `Win+N` still opens notifications.
+
+When an app wants your attention, a soft light and a small dot show on its icon until you open it, in place of Windows' red square.
+
+![Two apps are waiting, and the corner with the clock](pictures/corner-and-waiting-light.png)
+
+It also works for command-line tools in Windows Terminal, after you turn on their bell by hand:
+
+| Where | Setting |
+|---|---|
+| Windows Terminal, `settings.json` | `"profiles": { "defaults": { "bellStyle": ["audible", "taskbar"] } }` |
+| Claude Code, `~/.claude/settings.json` | `"preferredNotifChannel": "terminal_bell"` |
+| Codex, `~/.codex/config.toml` | under `[tui]`: `notifications = true` and `notification_method = "bel"` |
+| agy | its `notifications` setting |
+
+### Window previews
+Point at an app in the dock: its windows show as a small list on glass, with picture, name, state and close button. The light flows around the edge while music plays.
+
+![Window previews as a list](pictures/window-previews.png)
+
+### Clock screen
+After 5 minutes away, a glass card shows the time and the song that is playing, with the light around the whole screen. It is a normal Windows screen saver: change the time or turn it off under **Settings > Personalization > Lock screen > Screen saver**.
+
+![Clock screen](pictures/clock-screen.png)
+
+### Start menu
+A greeting, the pinned apps and every app in one grid, on glass with the same light.
+
+![Start menu](pictures/start-menu.png)
+
 ### File Explorer
 ![File Explorer as glass](pictures/file-explorer.png)
 
@@ -47,7 +78,7 @@ Light in the song's colours flows around the dock, the player and the card while
 ![Properties](pictures/properties.png)
 
 ### Quick settings
-The Start menu, notifications and calendar, volume popup, Alt+Tab and taskbar menus get the same glass.
+Notifications and calendar, volume popup, Alt+Tab and taskbar menus get the same glass.
 
 ![Quick settings](pictures/quick-settings.png)
 
@@ -72,7 +103,7 @@ Copy `terminal/terminal-glass-blue.png` to a folder `Wallpapers` in your user fo
 ### New wallpaper at every sign-in (by hand)
 [`wallpaper/NewWallpaper.cpp`](wallpaper/NewWallpaper.cpp) picks a random wallpaper and lock screen picture from a folder, then exits. Bring your own pictures.
 
-*All pictures use made-up content. The dock, music, menu, Run, Properties and copy pictures come from the test programs in `src`; the others are the real windows.*
+*All pictures use made-up content. The dock, corner, previews, clock, music, menu, Run, Properties and copy pictures come from the test programs in `src`; the others are the real windows. In the Start menu picture a name and one app were removed.*
 
 ## Build it yourself
 
@@ -81,7 +112,7 @@ Needs Visual Studio 2022 Build Tools (C++) and the Windows 11 SDK. If they are i
 ```powershell
 cd src
 .\get_winui_headers.ps1        # once: headers from Microsoft's NuGet packages
-foreach ($p in 'loader','dock','start','glass','card','files','menu') { cmd /c .\build_v2.cmd $p }
+foreach ($p in 'loader','dock','start','glass','peek','clock','card','files','menu') { cmd /c .\build_v2.cmd $p }
 ```
 
 The results land in `build`. `MochaDock2.exe` is the launcher; rename it to `MochaDock.exe`.
@@ -94,7 +125,10 @@ The results land in `build`. `MochaDock2.exe` is the launcher; rename it to `Moc
 | `glass.cpp`, `glass_look.h` | glass for panels, and all look values |
 | `files.cpp`, `filesglass.cpp` | File Explorer |
 | `menu.cpp`, `old.cpp`, `menuglass.cpp` | right-click menu, small old windows, Everything |
-| `start.cpp` | smaller Start menu |
+| `peek.cpp` | window previews |
+| `clock.cpp` | clock screen |
+| `start.cpp`, `tone.h` | Start menu |
+| `barhost.cpp`, `peekhost.cpp` | pretend taskbar and previews, for testing without touching the real ones |
 
 ## Thanks
 

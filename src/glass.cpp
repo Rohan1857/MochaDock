@@ -64,13 +64,22 @@ static void Apply(FrameworkElement const& e) {
     else if (menu) { d.corner = menu.CornerRadius(); d.rim = menu.BorderBrush(); d.edge = menu.BorderThickness(); menu.CornerRadius(round); menu.BorderBrush(Rim()); menu.BorderThickness({1, 1, 1, 1}); }
     { std::lock_guard l(g->m); g->done.push_back(d); } SetEvent(g->found);
 }
+// ---- window previews: a small part of its own (MochaPeek1.dll beside this file; without it Windows' own previews stay) ----
+using PeekAdd_t = void(__stdcall*)(void*); using PeekOff_t = void(__stdcall*)(); static HMODULE g_peek = nullptr; static std::vector<weak_ref<FrameworkElement>> g_peeks; static Windows::UI::Core::CoreDispatcher g_peekUi{nullptr};   // parts seen so far; only touched on the taskbar's own thread, XAML refuses any other
+static void PeekLoad(wchar_t const* name) { wchar_t p[MAX_PATH]; GetModuleFileNameW(g_mod, p, MAX_PATH); std::wstring f(p); f.resize(f.find_last_of(L'\\') + 1); g_peek = LoadLibraryW((f + name).c_str()); }
+static void PeekGive(FrameworkElement const& e) { if (g_peek) if (auto f = reinterpret_cast<PeekAdd_t>(GetProcAddress(g_peek, "PeekAdd"))) f(get_abi(e)); }   // always on the element's own thread
+static void PeekKeep(FrameworkElement const& e) { std::erase_if(g_peeks, [](auto& w) { return !w.get(); }); g_peeks.push_back(make_weak(e)); g_peekUi = e.Dispatcher(); PeekGive(e); }
+static void PeekOff() {
+    auto off = g_peek ? reinterpret_cast<PeekOff_t>(GetProcAddress(g_peek, "PeekOff")) : nullptr; if (off && g_peekUi) try { g_peekUi.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, [off] { off(); }).get(); } catch (...) {}
+}
 struct Watch : implements<Watch, IVisualTreeServiceCallback2, non_agile> {
     com_ptr<IXamlDiagnostics> diag;
     HRESULT __stdcall OnVisualTreeChange(ParentChildRelation, VisualElement el, VisualMutationType t) noexcept override {
         try { if (t != Add || !g) return S_OK; bool ours = false; if (el.Name && *el.Name) for (auto& n : g->host->names) ours |= n == el.Name; if (el.Type) for (auto& n : g->host->types) ours |= n == el.Type;
-            if (ours) {
+            bool peek = el.Type && g_peek && (!wcscmp(el.Type, L"Taskbar.FlyoutFrame") || !wcscmp(el.Type, L"Taskbar.TaskItemThumbnailView"));
+            if (ours || peek) {
             Windows::Foundation::IInspectable i{nullptr}; check_hresult(diag->GetIInspectableFromHandle(el.Handle, reinterpret_cast<::IInspectable**>(put_abi(i))));
-            if (auto f = i.try_as<FrameworkElement>()) f.Dispatcher().RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, [f] { try { if (g) Apply(f); } catch (...) {} }); } } catch (...) {}
+            if (auto f = i.try_as<FrameworkElement>()) f.Dispatcher().RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, [f, peek] { try { if (g) { if (peek) PeekKeep(f); else Apply(f); } } catch (...) {} }); } } catch (...) {}
         return S_OK;
     }
     HRESULT __stdcall OnElementStateChanged(InstanceHandle, VisualElementState, LPCWSTR) noexcept override { return S_OK; }
@@ -89,7 +98,10 @@ static void CALLBACK OnFront(HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DW
 static DWORD WINAPI Attach(void* p) {
     com_ptr<Watch> w; w.attach(static_cast<Watch*>(p)); try { init_apartment(); } catch (...) {}
     try {
-        auto s = w->diag.as<IVisualTreeService3>(); s->AdviseVisualTreeChange(w.get()); bool listening = true, exp = !_wcsicmp(g->host->exe, L"explorer.exe");
+        bool isExp = !_wcsicmp(g->host->exe, L"explorer.exe"); if (isExp) PeekLoad(L"MochaPeek2.dll");
+        if (HANDLE e = isExp ? OpenEventW(SYNCHRONIZE, FALSE, MOCHADOCK_READ_EVENT) : nullptr) { WaitForSingleObject(e, 10000); CloseHandle(e); }   // the dock looks first; when it stops listening, everyone in this program stops
+        auto s = w->diag.as<IVisualTreeService3>(); bool listening = false; for (int n = 0; n < 100 && !listening; n++) { listening = SUCCEEDED(s->AdviseVisualTreeChange(w.get())); if (!listening && WaitForSingleObject(g->stop, 100) == WAIT_OBJECT_0) break; }   // refused while the dock still holds the one place Windows gives: ask again
+        bool exp = !_wcsicmp(g->host->exe, L"explorer.exe");
         HWINEVENTHOOK hook = exp ? SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, OnFront, 0, 0, WINEVENT_OUTOFCONTEXT) : nullptr;
         for (;;) {
             HANDLE e[] = {g->stop, g->found}; DWORD n = listening && g->host->once ? 2 : 1, r = MsgWaitForMultipleObjects(n, e, FALSE, INFINITE, QS_ALLINPUT);
@@ -98,6 +110,7 @@ static DWORD WINAPI Attach(void* p) {
             MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
         }
         if (hook) UnhookWinEvent(hook); if (listening) s->UnadviseVisualTreeChange(w.get());
+        if (isExp) PeekOff();
         std::vector<Done> all; { std::lock_guard l(g->m); all.swap(g->done); }
         for (auto& d : all) if (auto f = d.e.get()) try { f.Dispatcher().RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal, [f, d] { try { f.SetValue(Prop(f), d.old);
             if (auto v = f.try_as<Controls::Grid>()) { v.CornerRadius(d.corner); v.BorderBrush(d.rim); v.BorderThickness(d.edge); uint32_t n; if (d.shine && v.Children().IndexOf(d.shine, n)) v.Children().RemoveAt(n); }

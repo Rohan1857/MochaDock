@@ -10,11 +10,11 @@
 #include "files_common.h"
 #include <set>
 #include "menu_common.h"
-#define DOCK_DLL L"MochaDock30.dll"
-#define GLASS_DLL L"MochaGlass14.dll"
+#define DOCK_DLL L"MochaDock36.dll"
+#define GLASS_DLL L"MochaGlass20.dll"
 #define FILES_DLL L"MochaFiles15.dll"
 #define MENU_DLL L"MochaMenu1.dll"
-#define START_DLL L"MochaStart2.dll"
+#define START_DLL L"MochaStart4.dll"
 static DWORD FindExe(wchar_t const* exe) {
     DWORD me = 0, s = 0, id = 0; ProcessIdToSessionId(GetCurrentProcessId(), &me);
     HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W e{sizeof(e)};
@@ -74,8 +74,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"-files")) return FilesFor(wcstoul(argv[2], nullptr, 10), dir + FILES_DLL) ? 0 : 8;
     if (argc > 2 && !wcscmp(argv[1], L"-menu")) return MenuFor(wcstoul(argv[2], nullptr, 10), L"EVERYTHING", (dir + MENU_DLL).c_str()) ? 0 : 16;
     bool a = Attach(FindTaskbar, dir + DOCK_DLL, MOCHADOCK_STOP_EVENT), b = Attach(FindStart, dir + START_DLL, MOCHADOCK_START_STOP_EVENT);
-    bool c = GlassFor(FindTaskbar(), dir + GLASS_DLL) & GlassFor(FindStart(), dir + GLASS_DLL); GlassFor(FindExe(L"ShellHost.exe"), dir + GLASS_DLL);
     for (DWORD p : FilesOpen()) FilesFor(p, dir + FILES_DLL);
     bool d = MenuInTaskbar(FindTaskbar(), dir + MENU_DLL); if (d) EveryColours(dir); if (d && EveryWindow()) MenuFor(EveryWindow(), L"EVERYTHING", (dir + MENU_DLL).c_str());
+    bool c = GlassFor(FindTaskbar(), dir + GLASS_DLL) & GlassFor(FindStart(), dir + GLASS_DLL); GlassFor(FindExe(L"ShellHost.exe"), dir + GLASS_DLL);   // last in the taskbar: each part that comes in later would push out the glass's listener
     return (d ? 0 : 16) | (a ? 0 : 1) | (b ? 0 : 2) | (c ? 0 : 4);
 }

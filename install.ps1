@@ -1,5 +1,5 @@
 # Installs MochaDock for the current user. Double-click Install.cmd, or run:  irm https://raw.githubusercontent.com/Rohan1857/MochaDock/main/install.ps1 | iex
-#   -NoTheme    only the dock and glass, without changing colours, icons, sounds and the right-click menu
+#   -NoTheme    only the dock and glass, without changing colours, icons, sounds, the screen saver and the right-click menu
 #   -FilesOnly  only copy the files, change and start nothing
 param([string]$Folder = "$env:LOCALAPPDATA\MochaDock", [switch]$NoTheme, [switch]$FilesOnly)
 $ErrorActionPreference = 'Stop'; $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; $temp = $null
