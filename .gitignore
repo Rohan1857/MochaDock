@@ -1,0 +1,6 @@
+build/
+src/winui/
+*.obj
+*.lib
+*.exp
+*.pdb

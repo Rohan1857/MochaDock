@@ -1,0 +1,18 @@
+// oldtest dll|- run|props|copy folder out.bmp truecap : shows one of Windows' small old windows from this process, photographs and closes it.
+#include <windows.h>
+#include <shlobj.h>
+#include <stdio.h>
+#include <string>
+#include "testback.h"
+static HWND g_f; static BOOL CALLBACK Find(HWND h, LPARAM) { DWORD p; GetWindowThreadProcessId(h, &p); wchar_t c[64]; GetClassNameW(h, c, 64); if (p == GetCurrentProcessId() && IsWindowVisible(h) && (!wcscmp(c, L"#32770") || !wcscmp(c, L"OperationStatusWindow"))) { g_f = h; return FALSE; } return TRUE; }
+static void Kids(HWND h) { EnumChildWindows(h, [](HWND k, LPARAM) -> BOOL { wchar_t c[64]; GetClassNameW(k, c, 64); RECT r; GetWindowRect(k, &r); printf("%ls%s %ldx%ld; ", c, IsWindowVisible(k) ? "" : "(hidden)", r.right - r.left, r.bottom - r.top); return TRUE; }, 0); printf("\n"); }
+static std::wstring g_kind, g_dir;
+static DWORD WINAPI Show(void*) { OleInitialize(nullptr); if (g_kind == L"real") { std::wstring from = g_dir + L"\\many", to = g_dir + L"\\out"; from.push_back(0); to.push_back(0); SHFILEOPSTRUCTW o{nullptr, FO_COPY, from.c_str(), to.c_str(), FOF_NOCONFIRMMKDIR | FOF_NOCONFIRMATION}; SHFileOperationW(&o); } else if (g_kind == L"run") reinterpret_cast<void(WINAPI*)(HWND, HICON, LPCWSTR, LPCWSTR, LPCWSTR, UINT)>(GetProcAddress(GetModuleHandleW(L"shell32.dll"), MAKEINTRESOURCEA(61)))(nullptr, nullptr, nullptr, nullptr, nullptr, 2);
+    else { HWND o = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, nullptr, nullptr); IOperationsProgressDialog* d = nullptr; if (g_kind == L"props") SHObjectProperties(o, SHOP_FILEPATH, g_dir.c_str(), nullptr); else if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) { d->StartProgressDialog(nullptr, OPPROGDLG_DEFAULT); d->SetOperation(SPACTION_COPYING); IShellItem* i; if (SUCCEEDED(SHCreateItemFromParsingName(g_dir.c_str(), nullptr, IID_PPV_ARGS(&i)))) d->UpdateLocations(i, i, i); }
+        MSG m; int n = 0; SetTimer(o, 1, 100, nullptr); while (GetMessageW(&m, nullptr, 0, 0) > 0) { if (d && m.message == WM_TIMER) { n = n < 62 ? n + 4 : 62; d->UpdateProgress(n, 100, n * 1000000ull, 100000000ull, n / 4, 25); } TranslateMessage(&m); DispatchMessageW(&m); } } return 0; }
+int wmain(int, wchar_t** a) { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); LoadLibraryW(L"shell32.dll"); HMODULE u = LoadLibraryW(L"uxtheme.dll"); reinterpret_cast<int(WINAPI*)(int)>(GetProcAddress(u, MAKEINTRESOURCEA(135)))(_wgetenv(L"MOCHA_DARK") ? 2 : 1);
+    if (wcscmp(a[1], L"-")) { HMODULE m = LoadLibraryW(a[1]); auto f = m ? reinterpret_cast<BOOL(*)()>(GetProcAddress(m, "MochaMenuStart")) : nullptr; printf("started %d\n", f ? f() : -1); }
+    g_kind = a[2]; g_dir = a[3]; HWND b = Backdrop(500, 60, 900, 900); CloseHandle(CreateThread(nullptr, 0, Show, nullptr, 0, nullptr)); MSG m; auto wait = [&](int ms) { DWORD e = GetTickCount() + ms; while (GetTickCount() < e) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } };
+    for (int i = 0; i < 120 && !g_f; i++) { wait(100); EnumWindows(Find, 0); } if (!g_f) { printf("no window\n"); ExitProcess(3); }
+    wait(300); SetWindowPos(g_f, HWND_TOPMOST, 560, 110, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS); wait(1600); Kids(g_f); std::wstring c = std::wstring(L"\"") + a[5] + L"\" \"" + a[4] + L"\" 500 60 900 900"; STARTUPINFOW s{sizeof(s)}; PROCESS_INFORMATION p; if (CreateProcessW(nullptr, c.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &s, &p)) while (WaitForSingleObject(p.hProcess, 20) == WAIT_TIMEOUT) wait(20);
+    ExitProcess(0); }
