@@ -10,7 +10,7 @@
 #include "files_common.h"
 #include <set>
 #include "menu_common.h"
-#define DOCK_DLL L"MochaDock36.dll"
+#define DOCK_DLL L"MochaDock37.dll"
 #define GLASS_DLL L"MochaGlass20.dll"
 #define FILES_DLL L"MochaFiles15.dll"
 #define MENU_DLL L"MochaMenu1.dll"
@@ -64,6 +64,11 @@ static void EveryColours(std::wstring const& dir) {   // once: Everything's own 
     wchar_t ini[MAX_PATH]; ExpandEnvironmentStringsW(L"%APPDATA%\\Everything\\Everything.ini", ini, MAX_PATH); if (GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES || !CopyFileW(ini, (dir + L"theme\\Everything settings before.ini").c_str(), TRUE)) return;
     wchar_t all[8192]; DWORD n = GetPrivateProfileSectionW(L"Everything", all, 8192, todo.c_str()); for (wchar_t* p = all; n && *p; p += wcslen(p) + 1) if (wchar_t* e = wcschr(p, L'=')) { std::wstring k(p, e); WritePrivateProfileStringW(L"Everything", k.c_str(), e + 1, ini); } MoveFileW(todo.c_str(), (dir + L"theme\\everything colours - done.txt").c_str());
 }
+// Flight mode for the notch's button. Windows has no official way for this; it is the same part of Windows its own switch talks to. A program of its own, so a mistake cannot hurt Explorer.
+struct __declspec(uuid("DB3AFBFB-08E6-46C6-AA70-BF9A34C30AB7")) IRadioManager : IUnknown { virtual HRESULT __stdcall IsRMSupported(DWORD*) = 0; virtual HRESULT __stdcall GetUIRadioInstances(void**) = 0; virtual HRESULT __stdcall GetSystemRadioState(int*, int*, int*) = 0; virtual HRESULT __stdcall SetSystemRadioState(int) = 0; };
+static int Flight(bool on) {
+    static constexpr GUID id{0x581333F6, 0x28DB, 0x41BE, {0xBC, 0x7A, 0xFF, 0x20, 0x1F, 0x12, 0xF3, 0xF6}}; CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); IRadioManager* m = nullptr; HRESULT h = CoCreateInstance(id, nullptr, CLSCTX_LOCAL_SERVER, __uuidof(IRadioManager), reinterpret_cast<void**>(&m)); if (FAILED(h)) return 32; h = m->SetSystemRadioState(on ? 0 : 1); m->Release(); return FAILED(h) ? 33 : 0;
+}
 int wmain(int argc, wchar_t** argv) {
     if (argc > 1 && !wcscmp(argv[1], L"-off")) { Off(MOCHADOCK_STOP_EVENT); Off(MOCHADOCK_START_STOP_EVENT);
         for (auto n : {L"explorer.exe", L"StartMenuExperienceHost.exe", L"ShellHost.exe", L"ShellExperienceHost.exe"}) if (DWORD p = FindExe(n)) if (HANDLE e = GlassEvent(p, EVENT_MODIFY_STATE)) { SetEvent(e); CloseHandle(e); }
@@ -71,6 +76,7 @@ int wmain(int argc, wchar_t** argv) {
         for (DWORD p : {FindTaskbar(), EveryWindow()}) if (p) Off((L"MochaMenu-" + std::to_wstring(p)).c_str());
         return 0; }
     wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); std::wstring dir(p); dir.resize(dir.find_last_of(L'\\') + 1);
+    if (argc > 2 && !wcscmp(argv[1], L"-flight")) return Flight(_wtoi(argv[2]) != 0);
     if (argc > 2 && !wcscmp(argv[1], L"-files")) return FilesFor(wcstoul(argv[2], nullptr, 10), dir + FILES_DLL) ? 0 : 8;
     if (argc > 2 && !wcscmp(argv[1], L"-menu")) return MenuFor(wcstoul(argv[2], nullptr, 10), L"EVERYTHING", (dir + MENU_DLL).c_str()) ? 0 : 16;
     bool a = Attach(FindTaskbar, dir + DOCK_DLL, MOCHADOCK_STOP_EVENT), b = Attach(FindStart, dir + START_DLL, MOCHADOCK_START_STOP_EVENT);

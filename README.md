@@ -1,8 +1,8 @@
 # MochaDock
 
-A Mac-style dock, glass windows and a night-sky theme for Windows 11. No background app: a small program adds the look at sign-in and then exits.
+A Mac-style dock, a notch, glass windows and a night-sky theme for Windows 11. No background app: a small program adds the look at sign-in and then exits.
 
-![The dock with the flowing glow](pictures/dock-glow.png)
+![The notch at the top and the dock at the bottom](pictures/desktop.png)
 
 ## Install
 
@@ -30,17 +30,37 @@ Only the dock and glass, without the colours, icons, sounds, clock screen and cl
 
 ## What it changes
 
-### Music: glow, player and card
-Light in the song's colours flows around the dock, the player and the card while music plays, with a soft light under the app that plays. Works with any player that shows up in Windows' media controls. The heart only works with the player Aeri (turn on Aeri > Settings > Connections > Stream Deck).
+### Notch
+At the top middle of the screen, with light in the song's colours flowing around it while music plays. It shows the cover, song, heart, buttons, battery and time.
 
-![Music player and card](pictures/music-card.png)
+**Click it** to open the song bar (drag the dot to move in the song), four buttons (Wi-Fi, Bluetooth, night light, flight mode) and the brightness and volume sliders.
 
-### Right corner and waiting light
-A bigger clock with the short date below, and the same flowing light. The language and bell icons are hidden: `Win+Space` still changes the language and `Win+N` still opens notifications.
+![While a song plays: closed and open](pictures/notch-song.png)
+
+Without music it gets shorter: date, time and battery.
+
+![Without a song: closed and open](pictures/notch-no-song.png)
+
+- It hides while a window is under it, so it does not cover browser tabs. Rest the mouse on the top edge of the screen for a moment and it comes back.
+- It steps aside while you drag something to the top, because Windows shows its own share bar there.
+- It takes no shortcuts and never takes the keyboard away from the window you type in.
+- Point at the bottom right corner to see Windows' own icons there.
+- Works with any player that shows up in Windows' media controls. The heart only works with the player Aeri (turn on Aeri > Settings > Connections > Stream Deck).
+- The brightness slider is for the built-in screen of a laptop. **Not tested yet:** switching Wi-Fi, Bluetooth and flight mode with the buttons.
+
+**Rather have music and the clock at the bottom?** Press `Win+R`, enter `%LOCALAPPDATA%\MochaDock`, make an empty file named `notch off.txt` there and restart the PC. You then get a music player on the left, with a card that opens when you click the song, and a clock in the right corner. The language and bell icons are hidden there: `Win+Space` still changes the language and `Win+N` still opens notifications.
+
+![With the notch off: music player and card](pictures/music-card.png)
+![With the notch off: the dock and the corner with the clock](pictures/bottom-corner.png)
+
+### Dock and waiting light
+The same light flows around the dock while music plays, with a soft light under the app that plays.
+
+![The dock with the flowing glow](pictures/dock-glow.png)
 
 When an app wants your attention, a soft light and a small dot show on its icon until you open it, in place of Windows' red square.
 
-![Two apps are waiting, and the corner with the clock](pictures/corner-and-waiting-light.png)
+![Two apps are waiting](pictures/waiting-light.png)
 
 It also works for command-line tools in Windows Terminal, after you turn on their bell by hand:
 
@@ -103,7 +123,7 @@ Copy `terminal/terminal-glass-blue.png` to a folder `Wallpapers` in your user fo
 ### New wallpaper at every sign-in (by hand)
 [`wallpaper/NewWallpaper.cpp`](wallpaper/NewWallpaper.cpp) picks a random wallpaper and lock screen picture from a folder, then exits. Bring your own pictures.
 
-*All pictures use made-up content. The dock, corner, previews, clock, music, menu, Run, Properties and copy pictures come from the test programs in `src`; the others are the real windows. In the Start menu picture a name and one app were removed.*
+*All pictures use made-up content. The notch, dock, corner, previews, clock, music, menu, Run, Properties and copy pictures come from the test programs in `src`; the first picture puts the notch and the dock together on one backdrop; the others are the real windows. In the Start menu picture a name and one app were removed.*
 
 ## Build it yourself
 
@@ -121,6 +141,7 @@ The results land in `build`. `MochaDock2.exe` is the launcher; rename it to `Moc
 |---|---|
 | `loader_v2.cpp` | the launcher |
 | `dock_v2.cpp`, `glow.h`, `like.h` | dock, music player, glow, heart |
+| `notch.h`, `ctl.h` | the notch, its buttons and sliders |
 | `card.cpp` | the music card, its own program |
 | `glass.cpp`, `glass_look.h` | glass for panels, and all look values |
 | `files.cpp`, `filesglass.cpp` | File Explorer |
@@ -128,7 +149,7 @@ The results land in `build`. `MochaDock2.exe` is the launcher; rename it to `Moc
 | `peek.cpp` | window previews |
 | `clock.cpp` | clock screen |
 | `start.cpp`, `tone.h` | Start menu |
-| `barhost.cpp`, `peekhost.cpp` | pretend taskbar and previews, for testing without touching the real ones |
+| `barhost.cpp`, `notchhost.cpp`, `peekhost.cpp` | pretend taskbar, notch and previews, for testing without touching the real ones |
 
 ## Thanks
 

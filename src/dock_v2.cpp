@@ -82,13 +82,14 @@ struct Dock {
     FrameworkElement scroller{nullptr}, border{nullptr};
     std::vector<Item> items;
     FrameworkElement times{nullptr}, lang{nullptr}, bell{nullptr}; StackPanel mine{nullptr}; TextBlock hour{nullptr}, date{nullptr}; event_token tHour{}; TextBlock theirs{nullptr}; int tries = 0;   // the right corner: our clock in the place of Windows' own
+    FrameworkElement corner{nullptr}; double cornerAt = 1e9; bool cornerOn = false;   // with the notch: the bottom right corner is only there under the pointer
     double amt = 0, goal = 0, mx = 0, aim = 0, left = 0, right = 0; bool ticking = false; int64_t last = 0; event_token tick{};   // growing under the pointer
     Windows::Foundation::IInspectable moved{nullptr}, gone{nullptr};
     VerticalAlignment oldVA{}; Thickness oldM{}; double oldS = 48, oldB = 48;
 };
-struct Music;
+struct Music; struct Notch;
 static HANDLE g_read;   // set when the first look at the taskbar is over
-struct State { Music* music = nullptr; std::vector<FrameworkElement> found; std::vector<Dock*> docks; HANDLE stop = nullptr, wait = nullptr;
+struct State { Music* music = nullptr; Notch* notch = nullptr; std::vector<FrameworkElement> found; std::vector<Dock*> docks; HANDLE stop = nullptr, wait = nullptr;
     HWND tray = nullptr, bridge = nullptr; std::map<std::wstring, Imaging::WriteableBitmap> icons; std::set<std::wstring> asked;
     LinearGradientBrush wash{nullptr}; Animation::Storyboard fade{nullptr}; Windows::UI::Color a{}, b{}; };   // the song's gradient, one brush for all parts
 static State* g = nullptr;   // heap on purpose: no XAML objects are destroyed at process exit
@@ -280,7 +281,7 @@ static void Update(Dock* d) {
 #ifdef MOCHA_TEST
             || e.Name() == L"TestTray"
 #endif
-            ) { tl = x; tr = x + w; }
+            ) { tl = x; tr = x + w; d->corner = e; }
         else { l = min(l, x); r = max(r, x + w); apps.push_back(e); }
     }
     std::sort(apps.begin(), apps.end(), [](auto& a, auto& b) { return a.ActualOffset().x < b.ActualOffset().x; });
@@ -315,7 +316,8 @@ static void Update(Dock* d) {
     Place(d->apps, nr > 0 ? nl : 0, nr > 0 ? nr : 0);
     PutLamp(d, lampAt < 0 ? -1 : lampAt - nl);
     if (nr > 0) Clear(nl);
-    Place(d->tray, tr > tl ? tl - 8 : 0, tr > tl ? min(tr, full - kScreenGap) : 0);
+    d->cornerAt = tr > tl ? tl - 8 : 1e9; bool corner = !g->notch || d->cornerOn; if (d->corner && d->corner.Opacity() != (corner ? 1. : 0.)) d->corner.Opacity(corner ? 1 : 0);
+    Place(d->tray, corner && tr > tl ? tl - 8 : 0, corner && tr > tl ? min(tr, full - kScreenGap) : 0);
 }
 // ---- icons grow under the pointer; the frame callback exists only while something is moving ----
 static void Rest(Dock* d) { if (d->ticking) { CompositionTarget::Rendering(d->tick); d->ticking = false; } }
@@ -325,7 +327,8 @@ static void Step(Dock* d) {
     if (std::abs(d->goal - d->amt) < .004 && (std::abs(d->aim - d->mx) < .2 || d->goal == 0)) { d->amt = d->goal; d->mx = d->aim; Rest(d); }
     Update(d);
 }
-static void Point(Dock* d, double x, bool on) {
+static void Point(Dock* d, double x, bool on, bool over = false) {
+    if (over != d->cornerOn && g->notch) { d->cornerOn = over; Update(d); }
     on = on && x > d->left - 6 && x < d->right + 6; if (!on && d->goal == 0) return;
     d->goal = on ? 1 : 0; if (on) { d->aim = x; if (d->amt < .01) d->mx = x; }
     if (!d->ticking) { LARGE_INTEGER n; QueryPerformanceCounter(&n); d->last = n.QuadPart; d->ticking = true; d->tick = CompositionTarget::Rendering([d](auto&&, auto&&) { try { Step(d); } catch (...) {} }); }
@@ -361,7 +364,8 @@ static TextBlock Line(double size, Windows::UI::Color c) {
 }
 static bool Alive(Music* m) { return g && g->music == m; }
 static void Drop(Music* m) { if (m->s) try { m->s.MediaPropertiesChanged(m->tMedia); m->s.PlaybackInfoChanged(m->tPlay); m->s.TimelinePropertiesChanged(m->tTime); } catch (...) {} m->s = nullptr; }
-static void Show(Music* m, bool on) { m->want = on; if (on) Wash(m->a, m->b); else if (!m->card) Wash({}, {}); m->pill.Visibility(on ? Visibility::Visible : Visibility::Collapsed); GlowCheck(); }
+static void NotchChanged(); static void NotchInk(Windows::UI::Color a, Windows::UI::Color b); static bool Seen();
+static void Show(Music* m, bool on) { m->want = on; if (on) Wash(m->a, m->b); else if (!m->card) Wash({}, {}); m->pill.Visibility(on ? Visibility::Visible : Visibility::Collapsed); NotchChanged(); GlowCheck(); }
 // A player that is just closing answers with nothing; using that answer crashes Explorer, and try/catch does not help.
 static bool Playing(Session const& s) { auto i = s ? s.GetPlaybackInfo() : nullptr; return i && i.PlaybackStatus() == mc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing; }
 static Session Pick(Music* m) {
@@ -411,7 +415,7 @@ static void like::Tell(Ask const& a, int state, bool done) {
 }
 static void Draw(Music* m) {
     Second(m);
-    if (m->card) { bool can = m->length > 1; m->seek.IsEnabled(can); m->cBack.IsEnabled(can); m->cFwd.IsEnabled(can);
+    if (m->seek) { bool can = m->length > 1; m->seek.IsEnabled(can); if (m->cBack) { m->cBack.IsEnabled(can); m->cFwd.IsEnabled(can); }
         if (!m->drag) { m->mine = true; m->seek.Maximum(can ? m->length : 1); m->seek.Value(can ? Now(m) : 0); m->mine = false; }
         m->cPos.Text(can ? Clock(m->drag ? m->seek.Value() : Now(m)) : L""); m->cLen.Text(can ? Clock(m->length) : L""); }
     bool has = m->length > 1; auto v = has ? Visibility::Visible : Visibility::Collapsed; if (m->track.Visibility() != v) m->track.Visibility(v);
@@ -486,7 +490,7 @@ static fire_and_forget Refresh(Music* m, bool media = true) {
         if (!pic) m->art.Background(SolidColorBrush(kEdge)); m->note.Visibility(pic ? Visibility::Collapsed : Visibility::Visible); m->shown = song; m->due = false;   // only now: an interrupted load is tried again
     } catch (...) {}
 }
-static void Clear(double dockLeft) { auto m = g ? g->music : nullptr; if (!m || !m->want) return; auto v = dockLeft < kScreenGap + kMusicWidth + 8 ? Visibility::Collapsed : Visibility::Visible; if (m->pill.Visibility() != v) { m->pill.Visibility(v); GlowCheck(); } }
+static void Clear(double dockLeft) { auto m = g ? g->music : nullptr; if (!m || !m->want || g->notch) return; auto v = dockLeft < kScreenGap + kMusicWidth + 8 ? Visibility::Collapsed : Visibility::Visible; if (m->pill.Visibility() != v) { m->pill.Visibility(v); GlowCheck(); } }
 static bool PlaysIn(FrameworkElement const& e, std::wstring const& player) {   // is this the button of the app that plays?
     std::wstring id(Automation::AutomationProperties::GetAutomationId(e)); if (id.rfind(L"Appid: ", 0) != 0) return false; id = id.substr(7); auto cut = id.find_last_of(L'\\'); return !_wcsicmp(id.c_str(), player.c_str()) || (cut != std::wstring::npos && !_wcsicmp(id.c_str() + cut + 1, player.c_str()));
 }
@@ -495,9 +499,9 @@ static void PutLamp(Dock* d, double at) {   // at: middle of the icon, from the 
 }
 static void GlowCheck() {   // the glow runs only while music plays and there is something to see
     auto m = g ? g->music : nullptr; if (!m) return; RECT r{}; GetWindowRect(g->tray, &r);
-    try { for (auto q : {m->glow, m->cGlow}) Tint(q, m->a, m->b); Run(m->glow, m->running && m->want && m->pill.Visibility() == Visibility::Visible && r.top < Bottom(g->tray) - 10); Run(m->cGlow, m->running && m->card); } catch (...) {}
+    try { for (auto q : {m->glow, m->cGlow}) Tint(q, m->a, m->b); NotchInk(m->a, m->b); Run(m->glow, m->running && m->want && m->pill.Visibility() == Visibility::Visible && Seen()); Run(m->cGlow, m->running && m->card); } catch (...) {}
     { auto put = [](Windows::UI::Color c) { return HANDLE(ULONG_PTR(1) << 32 | ULONG_PTR(c.A) << 24 | c.R << 16 | c.G << 8 | c.B); }; if (m->running) { SetPropW(g->tray, L"MochaA", put(m->a)); SetPropW(g->tray, L"MochaB", put(m->b)); } else { RemovePropW(g->tray, L"MochaA"); RemovePropW(g->tray, L"MochaB"); } }   // for the window previews: the song's colours, only there while it plays
-    for (auto d : g->docks) try { bool on = m->running && m->s && r.top < Bottom(g->tray) - 10; for (auto q : {d->glow, d->tGlow}) { Tint(q, m->a, m->b); Run(q, on); } std::wstring who = on ? std::wstring(m->s.SourceAppUserModelId()) : L""; if (who != d->player) { d->player = who; d->lampAt = -1; Kick(d); } else if (d->lamp && d->lamp->on) Light(d->lamp, true, m->a, m->b); } catch (...) {}
+    for (auto d : g->docks) try { bool on = m->running && m->s && r.top < Bottom(g->tray) - 10; for (auto q : {d->glow, d->tGlow}) { Tint(q, m->a, m->b); Run(q, on && (q == d->glow || !g->notch)); } std::wstring who = on ? std::wstring(m->s.SourceAppUserModelId()) : L""; if (who != d->player) { d->player = who; d->lampAt = -1; Kick(d); } else if (d->lamp && d->lamp->on) Light(d->lamp, true, m->a, m->b); } catch (...) {}
 }
 static void Deaf(Music* m) { for (auto& [s, k] : m->all) try { s.PlaybackInfoChanged(k); } catch (...) {} m->all.clear(); }
 static fire_and_forget Listen(Music* m) {   // every player tells when it starts or stops, not only the one shown
@@ -517,6 +521,19 @@ static void Louder(Music* m, double by) {
 static void Note(std::wstring s) { wchar_t p[MAX_PATH]; GetTempPathW(MAX_PATH, p); FILE* o; if (!_wfopen_s(&o, (std::wstring(p) + L"mocha_card.txt").c_str(), L"a, ccs=UTF-8")) { fwprintf(o, L"%s\n", s.c_str()); fclose(o); } }
 #else
 #define Note(x) ((void)0)
+#endif
+static Slider Slide(wchar_t const* name) { Slider s; s.IsThumbToolTipEnabled(false); s.IsTabStop(false); s.VerticalAlignment(VerticalAlignment::Center); Automation::AutomationProperties::SetName(s, name);
+        for (auto n : {L"SliderTrackValueFill", L"SliderTrackValueFillPointerOver", L"SliderTrackValueFillPressed"}) s.Resources().Insert(box_value(n), Accent());
+        for (auto n : {L"SliderThumbBackground", L"SliderThumbBackgroundPointerOver", L"SliderThumbBackgroundPressed"}) s.Resources().Insert(box_value(n), SolidColorBrush(Windows::UI::Color{0xFF, 0xFF, 0xFF, 0xFF}));
+        s.Loaded([](Windows::Foundation::IInspectable const& o, auto&&) { o.as<Control>().ApplyTemplate(); if (auto th = Find(o.as<DependencyObject>(), L"HorizontalThumb").try_as<Control>()) { th.Width(14); th.Height(14); th.MinWidth(0); th.MinHeight(0); th.VerticalAlignment(VerticalAlignment::Center); th.CornerRadius({7, 7, 7, 7}); th.ApplyTemplate(); if (VisualTreeHelper::GetChildrenCount(th)) if (auto in = VisualTreeHelper::GetChild(th, 0).try_as<Border>()) in.CornerRadius({7, 7, 7, 7}); } }); return s; }   // small round handle
+#ifndef MOCHA_CARD
+#include "notch.h"
+static void NotchChanged() { if (g && g->notch) try { NotchFit(g->notch); } catch (...) {} }
+static bool Seen() { if (g->notch) return g->notch->shown; RECT r; GetWindowRect(g->tray, &r); return r.top < Bottom(g->tray) - 10; }
+#else
+static void NotchChanged() {}
+static void NotchInk(Windows::UI::Color, Windows::UI::Color) {}
+static bool Seen() { RECT r; GetWindowRect(g->tray, &r); return r.top < Bottom(g->tray) - 10; }
 #endif
 #if !defined(MOCHA_CARD) && !defined(MOCHA_TEST)
 static void OpenCard(Music* m) {   // in the taskbar: start the card as its own program (a card inside Explorer once took Explorer down)
@@ -547,10 +564,7 @@ static void OpenCard(Music* m) {   // built when opened, gone when closed
     Button open = key(L"\uE8A7", L"Open player", 28); open.VerticalAlignment(VerticalAlignment::Top); open.Click([m](auto&&, auto&&) { if (!Alive(m)) return; try { OpenPlayer(m); if (m->card) m->card.Hide(); } catch (...) {} });
     Grid top = cols({false, true, false}); m->cHeart = key(L"\uEB51", L"Like", 28); m->cHeart.FontSize(15); m->cHeart.Click([m](auto&&, auto&&) { if (Alive(m)) try { Heart(m); } catch (...) {} });
     StackPanel side; side.Spacing(6); side.Children().Append(open); side.Children().Append(m->cHeart); add(top, m->cArt, 0); add(top, names, 1); add(top, side, 2); Hearts(m);
-    auto slide = [](wchar_t const* name) { Slider s; s.IsThumbToolTipEnabled(false); s.IsTabStop(false); s.VerticalAlignment(VerticalAlignment::Center); Automation::AutomationProperties::SetName(s, name);
-        for (auto n : {L"SliderTrackValueFill", L"SliderTrackValueFillPointerOver", L"SliderTrackValueFillPressed"}) s.Resources().Insert(box_value(n), Accent());
-        for (auto n : {L"SliderThumbBackground", L"SliderThumbBackgroundPointerOver", L"SliderThumbBackgroundPressed"}) s.Resources().Insert(box_value(n), SolidColorBrush(Windows::UI::Color{0xFF, 0xFF, 0xFF, 0xFF}));
-        s.Loaded([](Windows::Foundation::IInspectable const& o, auto&&) { if (auto th = Find(o.as<DependencyObject>(), L"HorizontalThumb").try_as<Control>()) { th.Width(14); th.Height(14); th.MinWidth(0); th.MinHeight(0); th.VerticalAlignment(VerticalAlignment::Center); th.CornerRadius({7, 7, 7, 7}); th.ApplyTemplate(); if (VisualTreeHelper::GetChildrenCount(th)) if (auto in = VisualTreeHelper::GetChild(th, 0).try_as<Border>()) in.CornerRadius({7, 7, 7, 7}); } }); return s; };   // small round handle
+    auto slide = Slide;
     Note(L"top made"); m->seek = slide(L"Song position"); m->seek.StepFrequency(1); m->seek.Margin({0, 6, 0, 0}); m->drag = false;
     m->seek.AddHandler(UIElement::PointerPressedEvent(), box_value(Input::PointerEventHandler([m](auto&&, auto&&) { m->drag = true; })), true);
     auto done = box_value(Input::PointerEventHandler([m](auto&&, auto&&) { if (!m->drag) return; m->drag = false; if (Alive(m) && m->card) Seek(m, m->seek.Value()); }));
@@ -571,6 +585,10 @@ static void OpenCard(Music* m) {   // built when opened, gone when closed
     m->card = f; Wash(m->a, m->b); Draw(m); Note(L"drawn"); f.ShowAt(m->pill); Note(L"shown"); Refresh(m);
 }
 #endif
+static void Wheel(Music* m) {   // under the pointer: times instead of the artist; the wheel changes the volume
+    m->pill.PointerEntered([m](auto&&, auto&&) { m->hover = true; if (Alive(m)) { Second(m); LookUp(m); } }); m->pill.PointerExited([m](auto&&, auto&&) { m->hover = false; if (Alive(m)) Second(m); });
+    m->pill.PointerWheelChanged([m](auto&&, Input::PointerRoutedEventArgs const& a) { a.Handled(true); if (Alive(m)) try { Louder(m, a.GetCurrentPoint(m->pill).Properties().MouseWheelDelta() / 120. * .02); } catch (...) {} });
+}
 static void StartMusic(Dock* d) {
     if (g->music) return; auto root = Find(d->frame, L"RootGrid").try_as<Panel>(); if (!root) return;
     auto m = new Music; m->root = root; m->disp = d->frame.Dispatcher();
@@ -592,30 +610,36 @@ static void StartMusic(Dock* d) {
     Grid row; for (auto gl : {GridLength{0, GridUnitType::Auto}, GridLength{1, GridUnitType::Star}, GridLength{0, GridUnitType::Auto}}) { ColumnDefinition c; c.Width(gl); row.ColumnDefinitions().Append(c); }
     Button hit = Key(L""); hit.FontFamily(FontFamily(L"Segoe UI Variable Text")); hit.Content(text); hit.Width(NAN); hit.Height(38); hit.CornerRadius({9, 9, 9, 9}); hit.Padding({5, 0, 5, 0}); hit.Margin({-5, 0, 0, 0});   // text opens the card, cover opens the player
     hit.HorizontalAlignment(HorizontalAlignment::Stretch); hit.HorizontalContentAlignment(HorizontalAlignment::Stretch); Automation::AutomationProperties::SetName(hit, L"Now playing");
-    hit.Click([m](auto&&, auto&&) { if (Alive(m)) try { OpenCard(m); } catch (...) { m->card = nullptr; } });
+    hit.Click([m](auto&&, auto&&) { if (Alive(m)) try {
+#ifndef MOCHA_CARD
+        if (g->notch) { NotchOpen(g->notch, !g->notch->open); return; }
+#endif
+        OpenCard(m); } catch (...) { m->card = nullptr; } });
     m->art.Tapped([m](auto&&, Input::TappedRoutedEventArgs const& a) { a.Handled(true); if (Alive(m)) try { OpenPlayer(m); } catch (...) {} });
     m->tip = DispatcherTimer(); m->tip.Interval(std::chrono::milliseconds(1300)); m->tip.Tick([m](auto&&, auto&&) { m->tip.Stop(); m->tip.Interval(std::chrono::milliseconds(1300)); if (!Alive(m)) return; Second(m); if (m->card) { m->cArtist.Text(m->who); m->cAlbum.Text(m->album); m->cAlbum.Visibility(m->album.empty() ? Visibility::Collapsed : Visibility::Visible); } });
-    m->pill.PointerEntered([m](auto&&, auto&&) { m->hover = true; if (Alive(m)) { Second(m); LookUp(m); } }); m->pill.PointerExited([m](auto&&, auto&&) { m->hover = false; if (Alive(m)) Second(m); });
-    m->pill.PointerWheelChanged([m](auto&&, Input::PointerRoutedEventArgs const& a) { a.Handled(true); if (Alive(m)) try { Louder(m, a.GetCurrentPoint(m->pill).Properties().MouseWheelDelta() / 120. * .02); } catch (...) {} });
     m->bar = Tf(); m->fill = Border(); m->fill.Background(Accent()); m->fill.RenderTransform(m->bar); m->bar.ScaleX(.001);
     m->track = Border(); m->track.Height(2); m->track.CornerRadius({1, 1, 1, 1}); m->track.Background(SolidColorBrush(Windows::UI::Color{0x30, 0xFF, 0xFF, 0xFF})); m->track.Child(m->fill);
     m->track.VerticalAlignment(VerticalAlignment::Bottom); m->track.Margin({50, 0, 16, 3}); m->track.IsHitTestVisible(false); m->track.Visibility(Visibility::Collapsed); Grid::SetColumnSpan(m->track, 3);
     Grid::SetColumn(hit, 1); Grid::SetColumn(keys, 2); 
 #ifndef MOCHA_CARD   // in the card's own program the pill is never seen
-    m->glow = MakeGlow(kRadius - 1); Grid::SetColumnSpan(m->glow->host, 3); row.Children().Append(m->glow->host);
+    if (g->notch) m->glow = g->notch->glow; else { m->glow = MakeGlow(kRadius - 1); Grid::SetColumnSpan(m->glow->host, 3); row.Children().Append(m->glow->host); }
 #endif
-    row.Children().Append(m->art); row.Children().Append(hit); row.Children().Append(keys); row.Children().Append(m->track);
-    Border jump; jump.Height(9); jump.Background(SolidColorBrush(Windows::UI::Color{0, 0, 0, 0})); jump.VerticalAlignment(VerticalAlignment::Bottom); jump.Margin({50, 0, 16, 0}); Grid::SetColumnSpan(jump, 3); row.Children().Append(jump);   // click the line to jump
+    row.Children().Append(m->art); row.Children().Append(hit); row.Children().Append(keys); if (!g->notch) row.Children().Append(m->track);
+    Border jump; jump.Height(9); jump.Background(SolidColorBrush(Windows::UI::Color{0, 0, 0, 0})); jump.VerticalAlignment(VerticalAlignment::Bottom); jump.Margin({50, 0, 16, 0}); Grid::SetColumnSpan(jump, 3); if (!g->notch) row.Children().Append(jump);   // click the line to jump
     jump.PointerEntered([m](auto&&, auto&&) { m->track.Height(4); }); jump.PointerExited([m](auto&&, auto&&) { m->track.Height(2); });
     jump.Tapped([m, w = make_weak(jump)](auto&&, Input::TappedRoutedEventArgs const& a) { a.Handled(true); auto j = w.get(); if (Alive(m) && j && j.ActualWidth() > 0) Seek(m, a.GetPosition(j).X / j.ActualWidth() * m->length); });
-    m->pill.Child().as<Border>().Child(row); Grid::SetColumnSpan(m->pill, 100); Grid::SetRowSpan(m->pill, 100); root.Children().Append(m->pill);
+#ifndef MOCHA_CARD
+    if (g->notch) { m->pill.Child().as<Border>().Child(nullptr); m->pill = Border(); m->pill.Background(SolidColorBrush(Windows::UI::Color{0, 0, 0, 0})); m->pill.Visibility(Visibility::Collapsed); m->pill.Child(row); m->root = g->notch->slot; row.Margin({5, 0, 0, 0}); NotchSeek(g->notch, m); }   // in the notch the song has no glass of its own
+    else
+#endif
+    m->pill.Child().as<Border>().Child(row); Grid::SetColumnSpan(m->pill, 100); Grid::SetRowSpan(m->pill, 100); Wheel(m); m->root.Children().Append(m->pill);
     m->timer = DispatcherTimer(); m->timer.Interval(std::chrono::seconds(kPausedSeconds)); m->timer.Tick([m](auto&&, auto&&) { if (Alive(m)) { m->timer.Stop(); Show(m, false); } });
     m->beat = DispatcherTimer(); m->beat.Interval(std::chrono::seconds(1));
-    m->beat.Tick([m](auto&&, auto&&) { if (!Alive(m)) return; RECT r;
+    m->beat.Tick([m](auto&&, auto&&) { if (!Alive(m)) return;
 #ifndef MOCHA_CARD
         if (m->told && WaitForSingleObject(m->told, 0) == WAIT_OBJECT_0) LookUp(m);   // liked in the card, which is its own program
 #endif
-         GetWindowRect(g->tray, &r); if (m->card || r.top < Bottom(g->tray) - 10) Draw(m); });   // nothing to draw while the bar is hidden
+         if (m->card || Seen()) Draw(m); });   // nothing to draw while the bar is hidden
     g->music = m;
 #ifdef MOCHA_TEST
     static DispatcherTimer probe{nullptr}; static HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, L"Local\\MochaTestCard"); probe = DispatcherTimer(); probe.Interval(std::chrono::milliseconds(150));
@@ -662,14 +686,24 @@ static void Build(FrameworkElement const& frame) {
     Dress(d);
     g->docks.push_back(d);
     d->layout = rep.LayoutUpdated([d](auto&&, auto&&) { try { Update(d); } catch (...) {} });
-    d->moved = box_value(Input::PointerEventHandler([d](auto&&, Input::PointerRoutedEventArgs const& a) { try { auto p = a.GetCurrentPoint(d->repeater); Point(d, p.Position().X, !p.Properties().IsLeftButtonPressed()); } catch (...) {} }));
+    d->moved = box_value(Input::PointerEventHandler([d](auto&&, Input::PointerRoutedEventArgs const& a) { try { auto p = a.GetCurrentPoint(d->repeater); Point(d, p.Position().X, !p.Properties().IsLeftButtonPressed(), p.Position().X >= d->cornerAt); } catch (...) {} }));
     d->gone = box_value(Input::PointerEventHandler([d](auto&&, auto&&) { try { Point(d, 0, false); } catch (...) {} }));
     frame.AddHandler(UIElement::PointerMovedEvent(), d->moved, true); frame.AddHandler(UIElement::PointerExitedEvent(), d->gone, true); frame.AddHandler(UIElement::PointerCanceledEvent(), d->gone, true);
     Update(d);
+#ifndef MOCHA_CARD
+    if (!g->notch && !g->music) try { g->notch = MakeNotch(); } catch (...) {}
+#endif
     try { StartMusic(d); } catch (...) {}
+#ifndef MOCHA_CARD
+    if (g->notch) try { NotchStart(g->notch); Update(d); } catch (...) {}
+#endif
 }
 static void Undo(Dock* d) {
-    StopMusic(); try { for (auto q : {d->glow, d->tGlow}) { Run(q, false); if (q->calm) q->calm.Stop(); } Light(d->lamp, false, {}, {}); } catch (...) {}
+    StopMusic();
+#ifndef MOCHA_CARD
+    NotchEnd(); try { if (d->corner) d->corner.Opacity(1); } catch (...) {}
+#endif
+    try { for (auto q : {d->glow, d->tGlow}) { Run(q, false); if (q->calm) q->calm.Stop(); } Light(d->lamp, false, {}, {}); } catch (...) {}
     CornerBack(d);
     try { Rest(d); d->frame.RemoveHandler(UIElement::PointerMovedEvent(), d->moved); d->frame.RemoveHandler(UIElement::PointerExitedEvent(), d->gone); d->frame.RemoveHandler(UIElement::PointerCanceledEvent(), d->gone); } catch (...) {}
     try { d->repeater.LayoutUpdated(d->layout); } catch (...) {}
